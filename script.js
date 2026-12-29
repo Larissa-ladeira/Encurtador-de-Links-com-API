@@ -1,46 +1,116 @@
-function encurtar() {
-    let urlInput = document.getElementById('input-url');
-    let url = urlInput.value.trim();
-
-    // 1. Validação básica
-    if (!url || url.includes("Coloque aqui")) {
+"use strict";
+const CLASSES_ESTADO = ["sucesso", "erro", "copiado"];
+const caixa = document.querySelector(".caixa");
+const inputUrl = document.getElementById("input-url");
+const btnEncurtar = document.getElementById("btn-encurtar");
+const btnCopiar = document.getElementById("btn-copiar");
+const API_URL = "https://da.gd/s";
+const DURACAO_FEEDBACK = 2500;
+const textoOriginalCopiar = btnCopiar.textContent ?? "Copiar";
+let ultimaUrlLonga = "";
+let ultimoEncurtamento = "";
+const timers = new Map();
+let timerTextoCopiar;
+function normalizarUrl(valor) {
+    const texto = valor.trim();
+    if (!texto)
+        return null;
+    const comProtocolo = /^https?:\/\//i.test(texto) ? texto : `https://${texto}`;
+    try {
+        const url = new URL(comProtocolo);
+        if (!url.hostname.includes("."))
+            return null;
+        return url.toString();
+    }
+    catch {
+        return null;
+    }
+}
+function aplicarEstado(elementos, classe) {
+    for (const elemento of elementos) {
+        const timer = timers.get(elemento);
+        if (timer !== undefined) {
+            window.clearTimeout(timer);
+            timers.delete(elemento);
+        }
+        elemento.classList.remove(...CLASSES_ESTADO);
+        elemento.classList.add(classe);
+        timers.set(elemento, window.setTimeout(() => {
+            elemento.classList.remove(classe);
+            timers.delete(elemento);
+        }, DURACAO_FEEDBACK));
+    }
+}
+async function encurtar() {
+    const valor = inputUrl.value.trim();
+    const alvo = normalizarUrl(valor === ultimoEncurtamento ? ultimaUrlLonga : valor);
+    if (!alvo) {
+        aplicarEstado([caixa, inputUrl, btnEncurtar], "erro");
         alert("Por favor, insira uma URL válida!");
         return;
     }
-
-    // 2. Adiciona o protocolo se não existir
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-        url = 'https://' + url;
+    btnEncurtar.disabled = true;
+    btnEncurtar.textContent = "Encurtando...";
+    try {
+        const resposta = await fetch(`${API_URL}?url=${encodeURIComponent(alvo)}`);
+        if (!resposta.ok) {
+            throw new Error(`Erro da API (${resposta.status})`);
+        }
+        const shortUrl = (await resposta.text()).trim();
+        if (!/^https?:\/\/da\.gd\/\S+$/.test(shortUrl)) {
+            throw new Error("Resposta inválida da API");
+        }
+        inputUrl.value = shortUrl;
+        ultimaUrlLonga = alvo;
+        ultimoEncurtamento = shortUrl;
+        aplicarEstado([caixa, inputUrl, btnEncurtar], "sucesso");
+        alert("URL encurtada com sucesso!");
     }
-
-    // 3. Chamada à API
-    fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(url)}`)
-        .then(response => {
-            if (!response.ok) throw new Error("Erro na rede");
-            return response.text();
-        })
-        .then(shortUrl => {
-            // Coloca o resultado de volta no input
-            urlInput.value = shortUrl;
-            alert("URL encurtada com sucesso!");
-        })
-        .catch(error => {
-            alert("Ops! Algo deu errado: " + error.message);
-        });
+    catch (erro) {
+        aplicarEstado([caixa, inputUrl, btnEncurtar], "erro");
+        alert("Ops! Algo deu errado: " + (erro instanceof Error ? erro.message : String(erro)));
+    }
+    finally {
+        btnEncurtar.disabled = false;
+        btnEncurtar.textContent = "Encurtar";
+    }
 }
-
-// 4. Função de copiar separada
-function copiar() {
-    let inputUrl = document.getElementById("input-url");
-
-    if (inputUrl.value === "" || inputUrl.value.includes("Coloque aqui")) {
+async function copiar() {
+    const valor = inputUrl.value.trim();
+    if (!valor) {
+        aplicarEstado([caixa, inputUrl, btnCopiar], "erro");
         alert("Não há nada para copiar!");
         return;
     }
-
-    inputUrl.select();
-    inputUrl.setSelectionRange(0, 99999); // Para dispositivos móveis
-    navigator.clipboard.writeText(inputUrl.value);
-
-    alert(`URL Copiada: ${inputUrl.value}`);
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(valor);
+        }
+        else {
+            inputUrl.select();
+            inputUrl.setSelectionRange(0, inputUrl.value.length);
+            if (!document.execCommand("copy")) {
+                throw new Error("Falha ao copiar");
+            }
+        }
+        aplicarEstado([caixa, inputUrl, btnCopiar], "copiado");
+        btnCopiar.textContent = "Copiado!";
+        if (timerTextoCopiar !== undefined) {
+            window.clearTimeout(timerTextoCopiar);
+        }
+        timerTextoCopiar = window.setTimeout(() => {
+            btnCopiar.textContent = textoOriginalCopiar;
+        }, DURACAO_FEEDBACK);
+    }
+    catch {
+        aplicarEstado([caixa, inputUrl, btnCopiar], "erro");
+        alert("Não foi possível copiar automaticamente. Selecione e copie manualmente.");
+    }
 }
+btnEncurtar.addEventListener("click", () => void encurtar());
+btnCopiar.addEventListener("click", () => void copiar());
+inputUrl.addEventListener("keydown", (evento) => {
+    if (evento.key === "Enter") {
+        void encurtar();
+    }
+});
